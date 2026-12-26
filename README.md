@@ -1,6 +1,23 @@
 # BrakeTrace
 
-Inspect vehicle speed logs and find sustained deceleration in a drive. Runs offline in a single HTML file, with no external libraries, account or data uploads.
+[Open the interactive demo](https://salmankm9202.github.io/BrakeTrace.html) · [Frontend source](app.jsx) · [Portfolio](https://salmankm9202.github.io/)
+
+## React 19 workspace
+
+Import an optional reference drive and compare event counts at four thresholds. Set a minimum event duration to suppress short excursions. Processing remains in the browser.
+
+The compiled interface is included for immediate use. To change the UI, edit `app.jsx` and `styles.css`, then rebuild with Node.js 24 and npm.
+
+```sh
+npm ci
+npm run build
+```
+
+The build embeds dependencies and the sample data into `index.html`. This keeps the interface usable offline. The React components render from local state and derived metrics.
+
+Inspect vehicle speed logs and find sustained deceleration in a drive. Runs offline in a single HTML file, with no external network requests, account or data uploads.
+
+![Comparison workspace](preview.png)
 
 ## Try the synthetic drive
 
@@ -13,7 +30,7 @@ Download [index.html](./index.html) using GitHub’s **Download raw file** butto
 
 ## Import a speed log
 
-Choose **Download example** for a full sample, or save this as a CSV file and select **Import CSV**.
+Choose **Sample CSV** for a full sample, or save this as a CSV file and select **Drive CSV**.
 
 ```csv
 time_s,speed_kmh
@@ -31,7 +48,7 @@ Use two unquoted columns with decimal points, increasing nonnegative timestamps 
 
 - Convert the speed drop between consecutive samples to m/s and divide by elapsed seconds. Merge adjacent intervals meeting the threshold into one event.
 - Integrate speed with the trapezoidal rule to estimate distance even when sampling is irregular.
-- Render the trace with Canvas. All processing stays in browser memory.
+- Render the trace with SVG. All processing stays in browser memory.
 
 Speed alone cannot identify pedal use or the cause of a slowdown. Noise can create false events, and gaps can hide short peaks. This is an exploratory tool for recorded data, unsuitable for safety decisions.
 
