@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BrakeTrace · Drive analysis</title>
+<style>
+*{box-sizing:border-box}body{background:#0a1219;color:#eff6fc;margin:0 auto;padding:4vw;max-width:1180px;font:16px system-ui}
+header,section,nav{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+strong{font-size:24px;letter-spacing:-1px}i,output{color:#60ead2}
+button,select{background:#192936;border:1px solid #324654;color:inherit;border-radius:8px;padding:11px 15px;cursor:pointer;font:bold 14px system-ui}
+button:hover,button:focus{border-color:#60ead2}#load{background:#60ead2;color:#071d21}
+article,section{border:1px solid #263744;background:#101d28;border-radius:16px;padding:22px;margin:16px 0}
+h1{font-size:clamp(25px,4vw,42px);margin:36px 0 0;letter-spacing:-1px;overflow-wrap:anywhere}
+p,small,label{color:#a7bece}small{font:13px monospace}b{display:block;font-size:27px;margin-top:6px}
+h2{font-size:18px;margin:0}canvas{width:100%;height:285px;display:block;margin-top:12px;touch-action:pan-y}
+input{accent-color:#60ead2;width:100%}table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+td,th{padding:13px 5px;border-bottom:1px solid #263744}th{color:#a7bece;font-size:13px}td:first-child,th:first-child{text-align:left}
+#error,em{color:#ffac7e}em{font-style:normal}button:disabled{opacity:.45;cursor:default}
+@media(max-width:600px){article,section{padding:12px}section div{width:46%}table,td button{font-size:12px}td button{padding:7px}small{font-size:12px}}
+</style>
+<header><strong><i>///</i> BrakeTrace</strong><nav><button id="demo">Reset demo</button><button id="load">Import CSV ↑</button><input hidden type="file" accept=".csv" id="file"></nav></header>
+<h1 id="title"></h1><p id="info"></p><div role="alert" id="error"></div>
+<section id="stats"></section>
+<article>
+<nav><h2>Speed · km/h</h2><label>Flag deceleration ≥ <select id="limit" aria-label="Deceleration threshold"><option>2</option><option selected>3</option><option>4</option><option>5</option></select> m/s²</label></nav>
+<canvas aria-label="Speed over time with orange bands for flagged intervals"></canvas>
+<input type="range" aria-label="Inspect sample" min="0" id="cursor">
+<nav><output id="reading"></output><small><em>▥</em> Flagged interval</small></nav>
+</article>
+<article><nav><h2>Braking events</h2><button id="save">Export CSV ↓</button></nav>
+<table><thead><tr><th>Start</th><th>Duration</th><th>Speed · km/h</th><th>Peak · m/s²</th></tr></thead><tbody></tbody></table>
+<p id="empty">No intervals reached the selected threshold.</p></article>
+<small>Local processing only · CSV header: time_s,speed_kmh · <button id="sample">Download example</button></small>
+<script id="engine">
+function parseDrive(csv){
+  const lines=csv.trim().split(/\r?\n/)
+  if(lines.shift()!=='time_s,speed_kmh') throw Error('Expected header time_s,speed_kmh')
+  if(lines.length<2 || lines.length>50000) throw Error('Provide 2 to 50,000 samples.')
+  let previous=-1
+  return lines.map((line,i)=>{
+    const fields=line.split(',').map(s=>s.trim())
+    const [t,v]=fields.map(Number)
+    if(fields.length!==2 || fields.some(s=>!/^\d+(\.\d+)?$/.test(s)) ||
+       t>1e8 || v>600 || t-previous<0.000099)
+      throw Error('Check row '+(i+2)+'. Use increasing seconds (≥0.1 ms apart) and 0–600 km/h.')
+    previous=t
+    return {t,v}
+  })
+}
+function analyze(rows,limit){
+  let distance=0,active=null,peak=0
+  const events=[]
+  for(let i=1;i<rows.length;i++){
+    const a=rows[i-1],b=rows[i],dt=b.t-a.t
+    distance+=(a.v+b.v)*dt/7200
+    const braking=(a.v-b.v)/(3.6*dt)
+    peak=Math.max(peak,braking)
+    if(braking+1e-9<limit){active=null;continue}
+    if(!active){
+      active={start:i-1,peak:0}
+      events.push(active)
+    }
+    active.end=i
+    active.peak=Math.max(active.peak,braking)
+  }
+  return {distance,events,peak}
+}
+</script>
+<script>
+const $=s=>document.querySelector(s)
+const chart=$('canvas'),slider=$('#cursor')
+const example='time_s,speed_kmh\n'+Array.from({length:601},(_,i)=>{
+  const t=i/5
+  const points=[[0,0],[13,66],[24,73],[27,29],[38,58],[55,96],[59,25],[66,0],[78,53],[88,60],[90,32],[104,79],[115,84],[120,0]]
+  const j=points.findIndex(p=>p[0]>=t)
+  const [a,u]=points[Math.max(0,j-1)],[b,v]=points[j]
+  return t+','+(u+(v-u)*(t-a)/(b-a||1)).toFixed(2)
+}).join('\n')
+let rows,result,x
+function openDrive(csv,name){
+  rows=parseDrive(csv)
+  $('#title').textContent=name
+  $('#info').textContent=rows.length+' samples · '+(rows.at(-1).t-rows[0].t).toFixed(2)+' seconds'
+  $('#error').textContent=''
+  slider.max=rows.length-1
+  slider.value=Math.floor(rows.length*.47)
+  refresh()
+}
+function refresh(){
+  result=analyze(rows,+$('#limit').value)
+  const {distance,events,peak}=result
+  $('#stats').innerHTML=[['Distance',distance.toFixed(2)+' km'],['Top speed',Math.max(...rows.map(r=>r.v)).toFixed(1)+' km/h'],['Peak deceleration',peak.toFixed(2)+' m/s²'],['Events',events.length]].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')
+  $('tbody').innerHTML=events.map(({start,end,peak})=>{
+    const a=rows[start],b=rows[end]
+    return '<tr><td><button data-index="'+start+'">'+a.t+' s</button></td><td>'+(b.t-a.t).toFixed(4)*1+' s</td><td>'+a.v+' → '+b.v+'</td><td>'+peak.toFixed(2)+'</td></tr>'
+  }).join('')
+  $('#empty').hidden=!!events.length
+  $('#save').disabled=!events.length
+  draw()
+}
+function draw(){
+  const w=chart.clientWidth,h=chart.clientHeight,d=devicePixelRatio
+  chart.width=w*d;chart.height=h*d
+  const c=chart.getContext('2d')
+  c.scale(d,d)
+  const first=rows[0].t,span=rows.at(-1).t-first
+  const max=Math.max(20,Math.ceil(Math.max(...rows.map(r=>r.v))/20)*20)
+  x=t=>40+(w-68)*(t-first)/span
+  const y=v=>h-32-(h-50)*v/max
+  c.font='12px monospace';c.fillStyle='#a7bece'
+  for(let i=0;i<=4;i++){
+    const speed=i*max/4
+    c.fillText(speed,5,y(speed)+4)
+    c.fillRect(40,y(speed),w-68,.25)
+    c.fillText(+(first+span*i/4).toFixed(2)+'s',x(first+span*i/4)-12,h-7)
+  }
+  c.fillStyle='#ff995533'
+  for(const e of result.events){
+    const left=x(rows[e.start].t)
+    c.fillRect(left,18,Math.max(2,x(rows[e.end].t)-left),h-50)
+  }
+  c.beginPath()
+  rows.forEach(r=>c.lineTo(x(r.t),y(r.v)))
+  c.strokeStyle='#60ead2';c.lineWidth=2.5;c.stroke()
+  c.lineTo(w-28,h-32);c.lineTo(40,h-32)
+  const fade=c.createLinearGradient(0,0,0,h)
+  fade.addColorStop(0,'#60ead244');fade.addColorStop(1,'#60ead200')
+  c.fillStyle=fade;c.fill()
+  const r=rows[slider.value]
+  c.fillStyle='white';c.fillRect(x(r.t),18,1,h-50)
+  c.beginPath();c.arc(x(r.t),y(r.v),5,0,Math.PI*2);c.fill()
+  $('#reading').textContent=r.t+' s  /  '+r.v+' km/h'
+}
+function download(name,csv){
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
+  link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+$('#save').onclick=()=>download('events.csv','start_s,end_s,initial_kmh,final_kmh,peak_mps2,threshold_mps2\n'+result.events.map(({start,end,peak})=>[rows[start].t,rows[end].t,rows[start].v,rows[end].v,peak.toFixed(4),$('#limit').value].join(',')).join('\n'))
+$('#sample').onclick=()=>download('drive.csv',example)
+$('#load').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{
+  const f=e.target.files[0]
+  if(!f)return
+  e.target.value=''
+  try{
+    if(f.size>2000000)throw Error('CSV exceeds 2 MB.')
+    openDrive(await f.text(),f.name)
+  }catch(err){$('#error').textContent=err.message}
+}
+$('tbody').onclick=e=>{
+  if(e.target.dataset.index){slider.value=e.target.dataset.index;draw();slider.focus()}
+}
+chart.onclick=e=>{
+  slider.value=rows.reduce((best,r,i)=>Math.abs(x(r.t)-e.offsetX)<Math.abs(x(rows[best].t)-e.offsetX)?i:best,0)
+  draw()
+}
+slider.oninput=draw
+window.onresize=draw
+$('#limit').onchange=refresh
+$('#demo').onclick=()=>{$('#limit').value=3;openDrive(example,'Urban loop · Synthetic drive')}
+$('#demo').click()
+</script>
+</html>
